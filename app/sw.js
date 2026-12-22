@@ -4,7 +4,9 @@
      first. Their names change whenever their content does, so a cached copy is never stale. After each
      page load, files the current build no longer has (asset-list.json, written by the build) are deleted,
      so the cache doesn't grow with every deploy.
-   - Everything cross-site (YouTube players, Supabase, fonts) is left alone. */
+   - Everything cross-site (YouTube players, Supabase, fonts) is left alone.
+   - The translator's model files (models/) are left alone too: the app downloads them into a cache of
+     their own when asked, so they're never stored twice. */
 var CACHE = 'solo-app-v1';
 var SHELL = ['./', './manifest.webmanifest', './icon-192.png', './icon-512.png'];
 
@@ -26,8 +28,14 @@ self.addEventListener('install', function (e) {
   e.waitUntil(caches.open(CACHE).then(function (c) { return c.addAll(SHELL); }).then(function () { return self.skipWaiting(); }));
 });
 self.addEventListener('activate', function (e) {
+  var models = self.registration.scope + 'models/';
   e.waitUntil(caches.keys().then(function (keys) {
     return Promise.all(keys.filter(function (k) { return k.indexOf('solo-app-') === 0 && k !== CACHE; }).map(function (k) { return caches.delete(k); }));
+  }).then(function () {
+    // Earlier versions cached model files here as they were fetched; that's tens of MB to give back.
+    return caches.open(CACHE).then(function (c) {
+      return c.keys().then(function (keys) { return Promise.all(keys.filter(function (k) { return k.url.indexOf(models) === 0; }).map(function (k) { return c.delete(k); })); });
+    });
   }).then(function () { return self.clients.claim(); }));
 });
 // The first visit loads the page before this worker exists, so the page lists what it loaded and we keep it.
@@ -47,6 +55,7 @@ self.addEventListener('fetch', function (e) {
   if (url.origin !== location.origin) return;
   // Dev-server endpoints (/__something) are never cached; their answers change without their URL changing.
   if (/\/__[a-z]/.test(url.pathname)) return;
+  if (url.href.indexOf(self.registration.scope + 'models/') === 0) return;
   if (req.mode === 'navigate') {
     e.respondWith(fetch(req).then(function (r) {
       var copy = r.clone(); caches.open(CACHE).then(function (c) { c.put('./', copy); });
