@@ -57,9 +57,14 @@ self.addEventListener('fetch', function (e) {
   if (/\/__[a-z]/.test(url.pathname)) return;
   if (url.href.indexOf(self.registration.scope + 'models/') === 0) return;
   if (req.mode === 'navigate') {
-    e.respondWith(fetch(req).then(function (r) {
-      var copy = r.clone(); caches.open(CACHE).then(function (c) { c.put('./', copy); });
-      if (r.ok) e.waitUntil(dropOldBuilds());
+    // no-cache: ask the server whether the page changed (a quick "not modified" when it didn't), so a new version
+    // shows on the next visit instead of whenever the browser's copy expires. Only a good answer is kept for offline
+    // use: an error page saved here would be what the app opens to offline.
+    e.respondWith(fetch(req, { cache: 'no-cache' }).then(function (r) {
+      if (r.ok && r.type === 'basic') {
+        var copy = r.clone(); caches.open(CACHE).then(function (c) { c.put('./', copy); });
+        e.waitUntil(dropOldBuilds());
+      }
       return r;
     }).catch(function () { return caches.match('./'); }));
     return;
