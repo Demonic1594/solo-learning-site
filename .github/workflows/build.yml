@@ -1,7 +1,8 @@
 # Builds Solo Learning from its private source (Demonic1594/solo-learning) at one exact commit, runs the same checks
 # as the source repository's CI, and publishes the built site here, where GitHub Pages serves the main branch.
 #
-# Start it by hand: Actions, "Build and publish the site", Run workflow, with the commit to build.
+# Start it by hand: Actions, "Build and publish the site", Run workflow, with the commit to build. Untick "publish" to
+# only run the checks and the build (for a pull request's commit, before it is merged).
 #
 # Needs one secret, SOURCE_TOKEN: a fine-grained personal access token limited to solo-learning, with
 # Contents: Read-only and nothing else. It is used only to fetch the source and is never written to disk.
@@ -20,6 +21,10 @@ on:
       ref:
         description: Full commit id of solo-learning to build (40 characters)
         required: true
+      publish:
+        description: Publish the site when the checks pass
+        type: boolean
+        default: true
 permissions: {}
 concurrency:
   group: publish-site
@@ -102,6 +107,7 @@ jobs:
           echo "No source maps."
       # The push token is only handed to git here, after the source's own scripts have run.
       - name: Publish
+        if: inputs.publish
         env:
           REF: ${{ inputs.ref }}
           GH_TOKEN: ${{ github.token }}
@@ -118,6 +124,7 @@ jobs:
           git -c http.extraheader="AUTHORIZATION: basic $auth" push -q origin HEAD:main
           echo "Published $REF."
       - name: Ask GitHub Pages to rebuild
+        if: inputs.publish
         env:
           GH_TOKEN: ${{ github.token }}
         run: gh api -X POST "repos/$GITHUB_REPOSITORY/pages/builds" --silent || echo "GitHub Pages will pick the push up on its own."
