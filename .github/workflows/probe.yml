@@ -1,0 +1,14 @@
+# A tiny job with no private code in it: shows whether GitHub Actions runs in this repository at all.
+name: Probe
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/probe.yml']
+  workflow_dispatch:
+permissions: {}
+jobs:
+  probe:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - run: echo "GitHub Actions runs in this repository."
