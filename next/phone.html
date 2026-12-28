@@ -1,0 +1,8 @@
+<!doctype html><meta charset="utf-8"><title>Phone frame</title>
+<style>body{margin:0;background:#445;display:grid;place-items:center;min-height:100vh}iframe{border:0;background:#000}</style>
+<script>
+  // Only for looking at the app in a phone's size from a wide window. Never merged.
+  const q = new URLSearchParams(location.search), f = document.createElement('iframe');
+  f.width = q.get('w') || 390; f.height = q.get('h') || 844; f.src = './' + (q.get('u') || '?look=new');
+  document.body ? document.body.append(f) : addEventListener('DOMContentLoaded', () => document.body.append(f));
+</script>
