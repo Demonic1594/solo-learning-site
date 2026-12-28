@@ -1,8 +1,11 @@
 # Builds Solo Learning from its private source (Demonic1594/solo-learning) at one exact commit, runs the same checks
 # as the source repository's CI, and publishes the built site here, where GitHub Pages serves the main branch.
 #
-# Start it by hand: Actions, "Build and publish the site", Run workflow, with the commit to build. Untick "publish" to
-# only run the checks and the build (for a pull request's commit, before it is merged).
+# Start it by hand: Actions, "Build and publish the site", Run workflow, with the commit to build and where to put it:
+# - nowhere: only run the checks and the build (for a commit that isn't merged yet);
+# - next: put it at /next/, a preview to look at in a real browser before it goes live. The site itself stays as it is.
+#   The preview has no service worker, isn't installable and asks search engines to stay away;
+# - app: publish the site. A preview that is still there is removed with it.
 #
 # Needs one secret, SOURCE_TOKEN: a fine-grained personal access token limited to solo-learning, with
 # Contents: Read-only and nothing else. It is used only to fetch the source and is never written to disk.
@@ -10,7 +13,9 @@
 # This repository and its logs are public, so:
 # - every step that touches the source writes its output to a file on the runner and the log only says passed or
 #   failed (.github/scripts/quiet.sh);
-# - nothing is cached or uploaded, and a build that contains source maps is refused;
+# - nothing is cached. The built site, and only it, goes from the build job to the publish job as an artifact kept for
+#   one day, and only when it is about to be public anyway. A build that contains source maps is refused;
+# - no code from the source or its packages runs in a job that holds a token able to write here;
 # - it never runs for pull requests.
 #
 # To go back to an earlier version: run it again with the earlier commit, or revert the newest "Deploy" commit on main.
@@ -21,10 +26,11 @@ on:
       ref:
         description: Full commit id of solo-learning to build (40 characters)
         required: true
-      publish:
-        description: Publish the site when the checks pass
-        type: boolean
-        default: true
+      to:
+        description: Where to put it when the checks pass
+        type: choice
+        options: [nowhere, next, app]
+        default: nowhere
 permissions: {}
 concurrency:
   group: publish-site
@@ -67,14 +73,14 @@ jobs:
     needs: database
     runs-on: ubuntu-24.04
     timeout-minutes: 30
-    permissions:
-      contents: write
-      pages: write
+    # Runs the source's own scripts and its packages' code, so it gets no token that can write anywhere.
+    permissions: {}
     steps:
-      - name: Get this repository
+      - name: Get this repository's scripts
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           path: pub
+          sparse-checkout: .github
           persist-credentials: false
           show-progress: false
       - name: Get the source
@@ -101,30 +107,71 @@ jobs:
       - name: Build
         working-directory: src
         run: ../pub/.github/scripts/quiet.sh "Build" scripts/build-site.sh
+      # Separate .map files, and inline ones (the whole source as a data: address inside a JS or CSS file).
       - name: Refuse source maps
         run: |
-          if find src/site -name '*.map' | grep -q .; then echo "The build has source maps, which would publish the source."; exit 1; fi
+          if [ -n "$(find src/site -name '*.map' -print -quit)" ] || grep -rqE 'sourceMappingURL=' src/site --include='*.js' --include='*.mjs' --include='*.css' --include='*.html'; then
+            echo "The build has source maps, which would publish the source."; exit 1
+          fi
           echo "No source maps."
-      # The push token is only handed to git here, after the source's own scripts have run.
+      - name: Hand the built site to the publish job
+        if: inputs.to != 'nowhere'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: site
+          path: src/site
+          include-hidden-files: true
+          retention-days: 1
+          if-no-files-found: error
+
+  # Runs nothing from the source: it only copies the built files in and pushes them.
+  publish:
+    needs: build
+    if: inputs.to != 'nowhere'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+      pages: write
+    steps:
+      - name: Get this repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: pub
+          persist-credentials: false
+          show-progress: false
+      - name: Get the built site
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: site
+          path: site
       - name: Publish
-        if: inputs.publish
         env:
           REF: ${{ inputs.ref }}
+          TO: ${{ inputs.to }}
           GH_TOKEN: ${{ github.token }}
         run: |
+          [ -s site/app/index.html ] && [ -s site/index.html ] || { echo "The built site is incomplete."; exit 1; }
           cd pub
-          find . -mindepth 1 -maxdepth 1 ! -name .git ! -name .github -exec rm -rf {} +
-          cp -R ../src/site/. .
-          git add -A
-          if git diff --cached --quiet; then echo "The site is unchanged."; exit 0; fi
+          if [ "$TO" = next ]; then
+            # Shares its address with the app, so it shares saved data too; it must not touch the app's worker or cache.
+            rm -rf next && cp -R ../site/app next && rm -rf next/sw.js next/manifest.webmanifest next/models
+            sed -i 's|<head>|<head><meta name="robots" content="noindex">|' next/index.html
+            git add -A next
+          else
+            find . -mindepth 1 -maxdepth 1 ! -name .git ! -name .github -exec rm -rf {} +
+            cp -R ../site/. .
+            git add -A
+          fi
+          if git diff --cached --quiet; then echo "Nothing changed."; exit 0; fi
+          [ "$TO" = next ] && what="Preview" || what="Deploy"
           git -c user.name="solo-learning deploy" -c user.email="actions@users.noreply.github.com" \
-            commit -q -m "Deploy $REF from solo-learning"
+            commit -q -m "$what $REF from solo-learning"
           auth="$(printf 'x-access-token:%s' "$GH_TOKEN" | base64 -w0)"
           echo "::add-mask::$auth"
           git -c http.extraheader="AUTHORIZATION: basic $auth" push -q origin HEAD:main
-          echo "Published $REF."
+          echo "Published $REF to $TO."
       - name: Ask GitHub Pages to rebuild
-        if: inputs.publish
         env:
           GH_TOKEN: ${{ github.token }}
         run: gh api -X POST "repos/$GITHUB_REPOSITORY/pages/builds" --silent || echo "GitHub Pages will pick the push up on its own."
