@@ -3,9 +3,11 @@
 #
 # Start it by hand: Actions, "Build and publish the site", Run workflow, with the commit to build and where to put it:
 # - nowhere: only run the checks and the build (for a commit that isn't merged yet);
-# - next: put it at /next/, a preview to look at in a real browser before it goes live. The site itself stays as it is.
-#   The preview has no service worker, isn't installable and asks search engines to stay away;
-# - app: publish the site. A preview that is still there is removed with it.
+# - next, next2: put it at /next/ or /next2/, a preview to look at in a real browser before it goes live (two, so two
+#   people can look at different things). The site itself stays as it is. A preview has no service worker, isn't
+#   installable and asks search engines to stay away;
+# - app: publish the site. The previews stay as they are.
+# - tidy: remove both previews (nothing is built).
 #
 # Needs one secret, SOURCE_TOKEN: a fine-grained personal access token limited to solo-learning, with
 # Contents: Read-only and nothing else. It is used only to fetch the source and is never written to disk.
@@ -30,14 +32,12 @@ on:
       to:
         description: Where to put it when the checks pass
         type: choice
-        options: [nowhere, next, app]
+        options: [nowhere, next, next2, app, tidy]
         default: nowhere
 permissions: {}
-concurrency:
-  group: publish-site
-  cancel-in-progress: false
 jobs:
   database:
+    if: inputs.to != 'tidy'
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     permissions: {}
@@ -128,9 +128,13 @@ jobs:
   # Runs nothing from the source: it only copies the built files in and pushes them.
   publish:
     needs: build
-    if: inputs.to != 'nowhere'
+    if: inputs.to == 'tidy' && !cancelled() || inputs.to != 'nowhere' && needs.build.result == 'success'
     runs-on: ubuntu-24.04
     timeout-minutes: 10
+    # One at a time: each adds a commit to main. (Checks and builds may run side by side.)
+    concurrency:
+      group: publish-site
+      cancel-in-progress: false
     permissions:
       contents: write
       pages: write
@@ -142,6 +146,7 @@ jobs:
           persist-credentials: false
           show-progress: false
       - name: Get the built site
+        if: inputs.to != 'tidy'
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: site
@@ -152,22 +157,26 @@ jobs:
           TO: ${{ inputs.to }}
           GH_TOKEN: ${{ github.token }}
         run: |
-          [ -s site/app/index.html ] && [ -s site/index.html ] || { echo "The built site is incomplete."; exit 1; }
+          [ "$TO" = tidy ] || { [ -s site/app/index.html ] && [ -s site/index.html ]; } || { echo "The built site is incomplete."; exit 1; }
           cd pub
-          if [ "$TO" = next ]; then
-            # Shares its address with the app, so it shares saved data too; it must not touch the app's worker or cache.
-            rm -rf next && cp -R ../site/app next && rm -rf next/sw.js next/manifest.webmanifest next/models
-            sed -i 's|<head>|<head><meta name="robots" content="noindex">|' next/index.html
-            git add -A next
-          else
-            find . -mindepth 1 -maxdepth 1 ! -name .git ! -name .github -exec rm -rf {} +
-            cp -R ../site/. .
-            git add -A
-          fi
+          case "$TO" in
+            next|next2)
+              # Shares its address with the app, so it shares saved data too; it must not touch the app's worker or cache.
+              rm -rf "./$TO" && cp -R ../site/app "./$TO" && rm -rf "./$TO/sw.js" "./$TO/manifest.webmanifest" "./$TO/models"
+              sed -i 's|<head>|<head><meta name="robots" content="noindex">|' "$TO/index.html"
+              what="Preview $REF from solo-learning at /$TO/";;
+            app)
+              find . -mindepth 1 -maxdepth 1 ! -name .git ! -name .github ! -name next ! -name next2 -exec rm -rf {} +
+              cp -R ../site/. .
+              what="Deploy $REF from solo-learning";;
+            tidy)
+              rm -rf next next2
+              what="Remove the previews";;
+            *) echo "Unknown place."; exit 1;;
+          esac
+          git add -A
           if git diff --cached --quiet; then echo "Nothing changed."; exit 0; fi
-          [ "$TO" = next ] && what="Preview" || what="Deploy"
-          git -c user.name="solo-learning deploy" -c user.email="actions@users.noreply.github.com" \
-            commit -q -m "$what $REF from solo-learning"
+          git -c user.name="solo-learning deploy" -c user.email="actions@users.noreply.github.com" commit -q -m "$what"
           auth="$(printf 'x-access-token:%s' "$GH_TOKEN" | base64 -w0)"
           echo "::add-mask::$auth"
           git -c http.extraheader="AUTHORIZATION: basic $auth" push -q origin HEAD:main
