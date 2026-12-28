@@ -1,0 +1,1 @@
+import{a7 as e,a8 as t}from"./looks-DCmUCFhf.js";const o=Object.freeze(Object.defineProperty({__proto__:null,ReviewHost:e},Symbol.toStringTag,{value:"Module"})),a=Object.freeze(Object.defineProperty({__proto__:null,TranslateView:t},Symbol.toStringTag,{value:"Module"}));export{o as r,a as t};
