@@ -5,4 +5,6 @@
   const q = new URLSearchParams(location.search), f = document.createElement('iframe');
   f.width = q.get('w') || 390; f.height = q.get('h') || 844; f.src = './' + (q.get('u') || '?look=new');
   document.body ? document.body.append(f) : addEventListener('DOMContentLoaded', () => document.body.append(f));
+  // ?off=1: the app inside believes the connection is gone, 6 seconds in.
+  if (q.get('off')) setTimeout(() => { const w = f.contentWindow; Object.defineProperty(w.navigator, 'onLine', { configurable: true, get: () => false }); w.dispatchEvent(new Event('offline')); }, 6000);
 </script>
