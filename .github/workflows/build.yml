@@ -159,28 +159,33 @@ jobs:
         run: |
           [ "$TO" = tidy ] || { [ -s site/app/index.html ] && [ -s site/index.html ]; } || { echo "The built site is incomplete."; exit 1; }
           cd pub
-          case "$TO" in
-            next|next2)
-              # Shares its address with the app, so it shares saved data too; it must not touch the app's worker or cache.
-              rm -rf "./$TO" && cp -R ../site/app "./$TO" && rm -rf "./$TO/sw.js" "./$TO/manifest.webmanifest" "./$TO/models"
-              sed -i 's|<head>|<head><meta name="robots" content="noindex">|' "$TO/index.html"
-              what="Preview $REF from solo-learning at /$TO/";;
-            app)
-              find . -mindepth 1 -maxdepth 1 ! -name .git ! -name .github ! -name next ! -name next2 -exec rm -rf {} +
-              cp -R ../site/. .
-              what="Deploy $REF from solo-learning";;
-            tidy)
-              rm -rf next next2
-              what="Remove the previews";;
-            *) echo "Unknown place."; exit 1;;
-          esac
-          git add -A
-          if git diff --cached --quiet; then echo "Nothing changed."; exit 0; fi
-          git -c user.name="solo-learning deploy" -c user.email="actions@users.noreply.github.com" commit -q -m "$what"
           auth="$(printf 'x-access-token:%s' "$GH_TOKEN" | base64 -w0)"
           echo "::add-mask::$auth"
-          git -c http.extraheader="AUTHORIZATION: basic $auth" push -q origin HEAD:main
-          echo "Published $REF to $TO."
+          # Someone else may push to main in the same moment (another preview): then start over from what's there now.
+          for try in 1 2 3 4 5; do
+            git fetch -q --depth=1 origin main && git reset -q --hard FETCH_HEAD
+            case "$TO" in
+              next|next2)
+                # Shares its address with the app, so it shares saved data too; it must not touch the app's worker or cache.
+                rm -rf "./$TO" && cp -R ../site/app "./$TO" && rm -rf "./$TO/sw.js" "./$TO/manifest.webmanifest" "./$TO/models"
+                sed -i 's|<head>|<head><meta name="robots" content="noindex">|' "$TO/index.html"
+                what="Preview $REF from solo-learning at /$TO/";;
+              app)
+                find . -mindepth 1 -maxdepth 1 ! -name .git ! -name .github ! -name next ! -name next2 -exec rm -rf {} +
+                cp -R ../site/. .
+                what="Deploy $REF from solo-learning";;
+              tidy)
+                rm -rf next next2
+                what="Remove the previews";;
+              *) echo "Unknown place."; exit 1;;
+            esac
+            git add -A
+            if git diff --cached --quiet; then echo "Nothing changed."; exit 0; fi
+            git -c user.name="solo-learning deploy" -c user.email="actions@users.noreply.github.com" commit -q -m "$what"
+            if git -c http.extraheader="AUTHORIZATION: basic $auth" push -q origin HEAD:main; then echo "Published $REF to $TO."; exit 0; fi
+            echo "Main has moved on. Once more ($try)."; sleep $((try * 3))
+          done
+          exit 1
       - name: Ask GitHub Pages to rebuild
         env:
           GH_TOKEN: ${{ github.token }}
