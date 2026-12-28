@@ -20,6 +20,7 @@
 #
 # To go back to an earlier version: run it again with the earlier commit, or revert the newest "Deploy" commit on main.
 name: Build and publish the site
+run-name: Build ${{ inputs.ref }} (${{ inputs.to }})
 on:
   workflow_dispatch:
     inputs:
